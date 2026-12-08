@@ -55,6 +55,8 @@ GET _cluster/health
 
 Свежий кластер показал **green**: пользовательских индексов ещё нет, а служебные индексы ES/Kibana в основном создаются с `auto_expand_replicas: 0-1` и на одном узле получают 0 реплик. Типичная картина видна после создания обычного индекса:
 
+![Статус кластера](screenshots/01-cluster-health.png)
+
 ```
 PUT test-index
 GET _cluster/health          # status: yellow, unassigned_shards: 1
@@ -152,6 +154,10 @@ curl -s -H 'Content-Type: application/x-ndjson' \
 - `?refresh=true`: документы видны в поиске сразу, без ожидания ~1 с (near real-time).
 - Проверка: `GET app-logs/_count` → 50, `GET _cat/indices/app-logs?v` → green, 16.2 kb.
 
+![Индекс с 50 документами](screenshots/02-mapping-count.png)
+
+![Проверка количества документов](screenshots/02b-count-50.png)
+
 ### 2.4. Запросы
 
 **Как ES видит текст:**
@@ -213,6 +219,10 @@ GET app-logs/_search
 
 Первая по времени ошибка в цепочке — причина, остальные — последствия. Без `trace_id` это три несвязанные ошибки в трёх сервисах.
 
+![Поиск по trace_id](screenshots/03-search-trace-id.png)
+
+![Ошибки в цепочке запроса](screenshots/03b-search-trace-id-errors.png)
+
 ### 2.5. Агрегации
 
 ```
@@ -231,6 +241,10 @@ GET app-logs/_search
 ```
 → checkout 3, inventory 2, payment 2, api-gateway 1, notification 1.
 
+![Агрегация по уровню логов](screenshots/04-aggregation.png)
+
+![Ошибки по сервисам](screenshots/04b-aggregation-errors-by-service.png)
+
 **Почему нельзя агрегировать по `message`.** Запрос `terms` по `message` возвращает `Fielddata is disabled on text fields by default`. Агрегации нужна структура «документ → значение» (**doc_values**). Она хранится на диске по колонкам у `keyword`, дат и чисел, но не у `text`: у него есть только инвертированный индекс «термин → документы». `fielddata=true` заставил бы ES строить обратную структуру в **JVM heap** (риск OutOfMemory). Да и результат был бы бессмысленным: бакеты по отдельным словам, а не по сообщениям.
 
 ### 2.6. Kibana
@@ -240,6 +254,8 @@ GET app-logs/_search
 3. **Визуализация:** дашборд `Lab 5 — App logs` → Lens → поле `level` → Bar vertical → INFO 30 / WARN 11 / ERROR 9. Через **Inspect → Requests** видно, что Kibana отправляет в ES ту же `terms`-агрегацию. Kibana ничего не считает сама, вся нагрузка ложится на ES.
 
 **Почему `Last 15 minutes` — правильное значение по умолчанию**, хотя на старых данных показывает пустоту: дежурному при инциденте нужны последние минуты, а узкое окно дёшево для кластера. При ротации индексов по времени ES вообще не трогает индексы вне периода. Запрос «за всё время» на терабайтах логов нагрузил бы все шарды и heap.
+
+![Визуализация в Kibana](screenshots/05-kibana-visualization.png)
 
 ---
 
@@ -353,6 +369,14 @@ GET app-logs-*/_ilm/explain
 
 **Фаза delete тоже отработала:** через ~1 час после rollover `app-logs-000001` исчез из `_cat/indices`, а `000002` остался. Полный цикл ILM rollover → delete продемонстрирован.
 
+![Индексы после rollover](screenshots/07-indices-after-rollover.png)
+
+![Alias после rollover](screenshots/07b-aliases-after-rollover.png)
+
+![Проверка ILM после исправления](screenshots/07c-ilm-explain-ok.png)
+
+![Удаление старого индекса](screenshots/08-ilm-delete.png)
+
 В `_ilm/explain` для `000001` видно, что точка отсчёта возраста переставлена на rollover: `time_since_index_creation: 5.63m`, но `age: 4.13m`, `lifecycle_date_millis ≠ index_creation_date_millis`.
 
 ### 3.4. Ответы на вопросы
@@ -450,8 +474,17 @@ for i in $(seq 1 60); do
 done
 ```
 
-### 4.4. Три метрики для алертов
+Дашборд и три графика после генерации нагрузки:
 
+![Дашборд Elasticsearch](screenshots/09-grafana-dashboard.png)
+
+![Использование JVM heap](screenshots/10-graph-heap.png)
+
+![Скорость индексации](screenshots/11-graph-indexing.png)
+
+![Скорость поиска](screenshots/12-graph-search.png)
+
+### 4.4. Три метрики для алертов
 Из четырёх ключевых метрик лекции (статус, unassigned, диск, heap) статус и unassigned — по сути один симптом, поэтому выбран самый острый его вид. Три алерта покрывают три разные плоскости: **доступность данных** (A, наступает внезапно), **ёмкость хранилища** (B, развивается постепенно) и **ресурсы узла** (C, постепенно и каскадно).
 
 #### Алерт A. Кластер red
@@ -521,6 +554,10 @@ ILM повторял попытку на каждом цикле (`is_auto_retry
 
 **Причина:** bulk ушёл в `app-logs-write` до bootstrap'а. Ни индекса, ни alias'а с таким именем не было, и ES **автоматически создал обычный индекс**. Имя подошло под `app-logs-*`, поэтому индекс получил шаблон и политику, а rollover не смог найти alias.
 
+![Ошибка ILM](screenshots/06-ilm-explain-error.png)
+
+![Индекс вместо alias](screenshots/06b-index-instead-of-alias.png)
+
 **Исправление:** `DELETE app-logs-write` → `PUT app-logs-000001` с alias'ом → проверка `_cat/aliases` → повторная запись.
 
 **Вывод:** alias должен существовать **до первой записи**. Иначе ротация ломается молча, без ошибки при записи. В production-среде от этого защищает `action.auto_create_index` (запрет автосоздания для `app-logs-*`) или **data streams**, которые сами создают первый backing-индекс и делают эту ошибку невозможной.
@@ -553,6 +590,8 @@ PUT .ds-.rule-events-2026.10.19-000001,.ds-.alert-actions-2026.10.19-000001/_set
 
 **Ограничение:** исправлены текущие backing-индексы. После rollover этих data streams новые индексы снова получат 1 реплику. Постоянное решение в production-среде — второй узел.
 
+![Восстановление статуса green](screenshots/13-yellow-to-green.png)
+
 **Вывод:** мониторинг сделал то, ради чего его строят: показал проблему, о которой никто не знал, причём в индексах, которые мы не создавали.
 
 ---
@@ -580,27 +619,3 @@ PUT _cluster/settings
 Остановить стенд: `docker compose down` (данные в volumes сохранятся) или `docker compose down -v` (удалить всё).
 
 ---
-
-## Скриншоты
-
-| Файл | Что показывает |
-|---|---|
-| `screenshots/01-cluster-health.png` | `GET _cluster/health`: green, 52/52 шарда, `unassigned_shards: 0` |
-| `screenshots/02-mapping-count.png` | `_cat/indices/app-logs`: green, 50 документов |
-| `screenshots/02b-count-50.png` | `GET app-logs/_count` → 50 |
-| `screenshots/03-search-trace-id.png` | поиск по `trace_id 47294739614ff3d7`: `hits.total` = 6 |
-| `screenshots/03b-search-trace-id-errors.png` | тот же поиск: цепочка ERROR payment → checkout → api-gateway |
-| `screenshots/04-aggregation.png` | агрегация `by_level` |
-| `screenshots/04b-aggregation-errors-by-service.png` | агрегация `errors_by_service` |
-| `screenshots/05-kibana-visualization.png` | Lens: столбцы по `level` |
-| `screenshots/06-ilm-explain-error.png` | инцидент 1: ILM ERROR |
-| `screenshots/06b-index-instead-of-alias.png` | инцидент 1: индекс `app-logs-write` вместо alias'а |
-| `screenshots/07-indices-after-rollover.png` | `app-logs-000001` + `app-logs-000002` |
-| `screenshots/07b-aliases-after-rollover.png` | alias переключён: `is_write_index` false / true |
-| `screenshots/07c-ilm-explain-ok.png` | `_ilm/explain` после исправления, без ошибок |
-| `screenshots/08-ilm-delete.png` | `_cat/shards`: `app-logs-000001` удалён фазой delete, `000002` остался |
-| `screenshots/09-grafana-dashboard.png` | дашборд целиком |
-| `screenshots/10-graph-heap.png` | график 1: JVM heap |
-| `screenshots/11-graph-indexing.png` | график 2: скорость индексации |
-| `screenshots/12-graph-search.png` | график 3: скорость поиска |
-| `screenshots/13-yellow-to-green.png` | инцидент 2: unassigned 2 → 0, статус 1 → 0 |
