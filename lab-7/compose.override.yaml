@@ -1,0 +1,63 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    gpus: all
+    environment:
+      OLLAMA_CONTEXT_LENGTH: "8192"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    volumes:
+      - ollama_data:/root/.ollama
+
+  mcp-project:
+    image: lab7-release-mcp:local
+    build: ./mcp
+    restart: unless-stopped
+    environment:
+      MCP_ROLE: project
+    volumes:
+      - ./data/releases.json:/data/releases.json:ro
+
+  mcp-knowledge:
+    image: lab7-release-mcp:local
+    restart: unless-stopped
+    environment:
+      MCP_ROLE: knowledge
+    volumes:
+      - ./data/policies.json:/data/policies.json:ro
+
+  reporting:
+    image: lab7-release-reporting:local
+    build: ./reporting
+    restart: unless-stopped
+    volumes:
+      - ./reports:/reports
+
+  prometheus:
+    image: prom/prometheus:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+
+  grafana:
+    image: grafana/grafana:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+
+
+volumes:
+  ollama_data:
+  prometheus_data:
+  grafana_data:
