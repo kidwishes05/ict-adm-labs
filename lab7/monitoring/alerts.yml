@@ -1,0 +1,41 @@
+groups:
+  - name: itmogram
+    rules:
+      - alert: ItmogramComponentUnavailable
+        expr: up{job=~"n8n|reporting"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Недоступен компонент {{ $labels.job }}"
+          description: "Prometheus не может собрать метрики более минуты."
+
+      - alert: ItmogramProcessingSlow
+        expr: |
+          (
+            sum(rate(release_processing_duration_seconds_sum{job="reporting"}[10m]))
+            /
+            sum(rate(release_processing_duration_seconds_count{job="reporting"}[10m]))
+          ) > 30
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Замедлилась подготовка отчётов"
+          description: "Средняя длительность новых обработок за 10 минут выше 30 секунд."
+
+      - alert: ItmogramIncompleteData
+        expr: |
+          (
+            sum(increase(release_reports_total{job="reporting",decision="insufficient_data"}[10m]))
+            /
+            clamp_min(sum(increase(release_reports_total{job="reporting"}[10m])), 1)
+          ) > 0.5
+          and
+          sum(increase(release_reports_total{job="reporting"}[10m])) >= 3
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Высокая доля отчётов с недостатком данных"
+          description: "Проверьте поступление результатов обязательных проверок CI."
